@@ -12,6 +12,7 @@ defineProps<{
 const emit = defineEmits<{
   (e: "create"): void;
   (e: "join", gameId: number): void;
+  (e: "cancel", gameId: number): void;
   (e: "spectate", gameId: number): void;
   (e: "refresh"): void;
 }>();
@@ -94,6 +95,18 @@ function statusLabel(status: GameStatus) {
           </div>
 
           <div class="flex items-center gap-2">
+            <button
+              v-if="
+                g.status === GameStatus.WaitingForPlayer &&
+                g.player1.toLowerCase() === myAddress.toLowerCase()
+              "
+              @click="emit('cancel', g.gameId)"
+              :disabled="isTxPending"
+              class="px-3 py-1.5 rounded-lg border border-rose-500/50 bg-rose-500/15 text-rose-300 text-xs font-bold hover:bg-rose-500/25 disabled:opacity-40 cursor-pointer"
+            >
+              CANCEL
+            </button>
+
             <button
               v-if="
                 g.status === GameStatus.WaitingForPlayer &&

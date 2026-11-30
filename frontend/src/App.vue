@@ -50,13 +50,27 @@ async function openMatch(gameId: number) {
       class="bg-slate-900/90 border-b border-slate-800 px-4 py-1.5 flex items-center justify-between text-xs"
     >
       <span class="text-cyan-300 tracking-wider"> > {{ game.statusMessage.value }} </span>
-      <button
-        v-if="game.activeGame.value"
-        @click="game.exitToLobby"
-        class="text-fuchsia-400 hover:text-fuchsia-300 underline cursor-pointer"
-      >
-        ← EXIT TO LOBBY
-      </button>
+      <div class="flex items-center gap-4">
+        <button
+          v-if="
+            game.activeGame.value &&
+            game.activeGame.value.status === GameStatus.WaitingForPlayer &&
+            game.playerRole.value === 'P1'
+          "
+          @click="game.cancelGame(game.activeGame.value.gameId)"
+          :disabled="game.isTxPending.value"
+          class="text-rose-400 hover:text-rose-300 underline cursor-pointer disabled:opacity-40"
+        >
+          CANCEL LOBBY
+        </button>
+        <button
+          v-if="game.activeGame.value"
+          @click="game.exitToLobby"
+          class="text-fuchsia-400 hover:text-fuchsia-300 underline cursor-pointer"
+        >
+          ← EXIT TO LOBBY
+        </button>
+      </div>
     </div>
 
     <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-5">
@@ -69,6 +83,7 @@ async function openMatch(gameId: number) {
         :my-address="wallet.address.value"
         @create="game.createGame"
         @join="game.joinGame"
+        @cancel="game.cancelGame"
         @spectate="openMatch"
         @refresh="game.refreshLobby"
       />

@@ -33,15 +33,25 @@ interface Particle {
   color: string;
 }
 
+interface FloatingPopup {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+}
+
 let activeProjectile: {
   points: TrajectoryPoint[];
   index: number;
   color: string;
   damage: number;
+  selfDamage: number;
+  shooterCol: number;
 } | null = null;
 
 let particles: Particle[] = [];
-let floatingPopup: { x: number; y: number; text: string; life: number } | null = null;
+let floatingPopups: FloatingPopup[] = [];
 
 function scheduleRender() {
   if (!animFrameId) {
@@ -107,13 +117,22 @@ watch(
       index: 0,
       color: weaponSpec.color,
       damage: shot.damageDealt ?? 0,
+      selfDamage: shot.selfDamageDealt ?? 0,
+      shooterCol: startCol,
     };
 
     scheduleRender();
   },
 );
 
-function spawnExplosion(wx: number, wy: number, color: string, dmg: number) {
+function spawnExplosion(
+  wx: number,
+  wy: number,
+  color: string,
+  dmg: number,
+  selfDmg: number,
+  shooterCol: number,
+) {
   // Apply the post-impact terrain crater
   renderedTerrain = [...(props.game.terrain ?? [])];
 
@@ -130,7 +149,18 @@ function spawnExplosion(wx: number, wy: number, color: string, dmg: number) {
     });
   }
   if (dmg > 0) {
-    floatingPopup = { x: wx, y: wy + 25, text: `-${dmg} HP`, life: 1.0 };
+    floatingPopups.push({ x: wx, y: wy + 25, text: `-${dmg} HP`, color: "#facc15", life: 1.0 });
+  }
+  if (selfDmg > 0) {
+    const shooterX = shooterCol * 100 + 50;
+    const shooterY = (renderedTerrain[shooterCol] ?? wy) + 38;
+    floatingPopups.push({
+      x: shooterX,
+      y: shooterY,
+      text: `-${selfDmg} SELF`,
+      color: "#fb7185",
+      life: 1.0,
+    });
   }
 }
 
@@ -259,7 +289,14 @@ function render() {
     if (!p || activeProjectile.index >= pts.length) {
       const lastPt = pts[pts.length - 1];
       if (lastPt) {
-        spawnExplosion(lastPt.x, lastPt.y, activeProjectile.color, activeProjectile.damage);
+        spawnExplosion(
+          lastPt.x,
+          lastPt.y,
+          activeProjectile.color,
+          activeProjectile.damage,
+          activeProjectile.selfDamage,
+          activeProjectile.shooterCol,
+        );
       } else {
         renderedTerrain = [...(props.game.terrain ?? [])];
       }
@@ -280,19 +317,19 @@ function render() {
   ctx.globalAlpha = 1;
   particles = particles.filter((p) => p.life > 0);
 
-  if (floatingPopup) {
-    floatingPopup.y += 1.5;
-    floatingPopup.life -= 0.02;
+  floatingPopups.forEach((pop) => {
+    pop.y += 1.5;
+    pop.life -= 0.02;
     ctx.font = "bold 20px Orbitron, sans-serif";
-    ctx.fillStyle = "#facc15";
-    ctx.globalAlpha = Math.max(0, floatingPopup.life);
-    ctx.fillText(floatingPopup.text, toCanvasX(floatingPopup.x) - 35, toCanvasY(floatingPopup.y));
-    ctx.globalAlpha = 1;
-    if (floatingPopup.life <= 0) floatingPopup = null;
-  }
+    ctx.fillStyle = pop.color;
+    ctx.globalAlpha = Math.max(0, pop.life);
+    ctx.fillText(pop.text, toCanvasX(pop.x) - 35, toCanvasY(pop.y));
+  });
+  ctx.globalAlpha = 1;
+  floatingPopups = floatingPopups.filter((p) => p.life > 0);
 
-  // Only keep looping while projectile, explosion particles, or damage popup are animating
-  if (activeProjectile || particles.length > 0 || floatingPopup) {
+  // Only keep looping while projectile, explosion particles, or damage popups are animating
+  if (activeProjectile || particles.length > 0 || floatingPopups.length > 0) {
     scheduleRender();
   }
 }

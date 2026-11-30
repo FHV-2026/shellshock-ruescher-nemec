@@ -82,7 +82,8 @@ export function useArtilleryGame() {
     if (!activeGame.value || activeGame.value.status !== GameStatus.Active) {
       return timeoutBlocks.value;
     }
-    const deadline = activeGame.value.lastMoveBlock + timeoutBlocks.value;
+    // Contract requires block.number > lastMoveBlock + TURN_TIMEOUT_BLOCKS
+    const deadline = activeGame.value.lastMoveBlock + timeoutBlocks.value + 1;
     return Math.max(0, deadline - currentBlock.value);
   });
 
@@ -148,9 +149,15 @@ export function useArtilleryGame() {
         const events = await contract.queryFilter(filter, -10);
         const latest = events[events.length - 1];
         if (latest && "args" in latest) {
+          const shooter: string = latest.args.shooter;
+          const isP1Shooter = shooter.toLowerCase() === prevGame.player1.toLowerCase();
+          const selfDamageDealt = isP1Shooter
+            ? Math.max(0, prevGame.p1Hp - nextGame.p1Hp)
+            : Math.max(0, prevGame.p2Hp - nextGame.p2Hp);
+
           lastShot.value = {
             turnId: nextGame.turnCount,
-            shooter: latest.args.shooter,
+            shooter,
             angle: Number(latest.args.angle),
             power: Number(latest.args.power),
             weapon: Number(latest.args.weapon) as WeaponType,
@@ -158,6 +165,7 @@ export function useArtilleryGame() {
             impactX: Number(latest.args.impactX),
             impactY: Number(latest.args.impactY),
             damageDealt: Number(latest.args.damageDealt),
+            selfDamageDealt,
             nextWind: Number(latest.args.nextWind),
             preTerrain: [...prevGame.terrain],
             preWind: prevGame.wind,
@@ -256,11 +264,39 @@ export function useArtilleryGame() {
     }
   }
 
+  async function cancelGame(gameId: number) {
+    isTxPending.value = true;
+    statusMessage.value = `CANCELLING ARENA #${gameId}...`;
+    try {
+      const contract = new Contract(CONTRACT_ADDRESS, ARTILLERY_ABI, wallet.getSigner());
+      const tx = await contract.cancelGame(gameId);
+      await tx.wait();
+
+      if (activeGame.value?.gameId === gameId) {
+        stopPolling();
+        activeGame.value = null;
+        lastShot.value = null;
+      }
+      await refreshLobby();
+      await wallet.refreshBalance();
+      statusMessage.value = `ARENA #${gameId} CANCELLED // STAKE REFUNDED`;
+    } catch (err: any) {
+      statusMessage.value = decodeTxError(err, "CANCEL FAILED");
+    } finally {
+      isTxPending.value = false;
+    }
+  }
+
   async function fireShot(angle: number, power: number, weapon: WeaponType) {
     if (!activeGame.value) return;
     const gameId = activeGame.value.gameId;
     const preTerrain = [...activeGame.value.terrain];
     const preWind = activeGame.value.wind;
+    const prevP1Hp = activeGame.value.p1Hp;
+    const prevP2Hp = activeGame.value.p2Hp;
+    const prevTurnCount = activeGame.value.turnCount;
+    const isP1Shooter =
+      wallet.address.value.toLowerCase() === activeGame.value.player1.toLowerCase();
     const weaponSpec = WEAPONS[weapon] ?? WEAPONS[0];
 
     isTxPending.value = true;
@@ -271,17 +307,26 @@ export function useArtilleryGame() {
 
       const tx = await contract.fire(gameId, angle, power, weapon, {
         value: weaponSpec.costWei,
-        gasLimit: 500_000n,
+        gasLimit: 200_000n,
       });
 
       const receipt = await tx.wait();
+      await loadGame(gameId);
+      await wallet.refreshBalance();
+
+      const updated = activeGame.value;
+      const selfDamageDealt = updated
+        ? isP1Shooter
+          ? Math.max(0, prevP1Hp - updated.p1Hp)
+          : Math.max(0, prevP2Hp - updated.p2Hp)
+        : 0;
 
       for (const log of receipt.logs) {
         try {
           const parsed = contract.interface.parseLog(log);
           if (parsed?.name === "ShotFired") {
             lastShot.value = {
-              turnId: activeGame.value.turnCount + 1,
+              turnId: prevTurnCount + 1,
               shooter: parsed.args.shooter,
               angle: Number(parsed.args.angle),
               power: Number(parsed.args.power),
@@ -290,6 +335,7 @@ export function useArtilleryGame() {
               impactX: Number(parsed.args.impactX),
               impactY: Number(parsed.args.impactY),
               damageDealt: Number(parsed.args.damageDealt),
+              selfDamageDealt,
               nextWind: Number(parsed.args.nextWind),
               preTerrain,
               preWind,
@@ -298,16 +344,19 @@ export function useArtilleryGame() {
         } catch {}
       }
 
-      await loadGame(gameId);
-      await wallet.refreshBalance();
-
       if (lastShot.value) {
-        statusMessage.value =
-          lastShot.value.damageDealt > 0
-            ? `DIRECT HIT! ${lastShot.value.damageDealt} DMG DEALT`
-            : lastShot.value.hitMap
-              ? `TERRAIN IMPACT AT COL ${lastShot.value.impactX}`
-              : "SHOT FLEW OFF RADAR!";
+        const { damageDealt, selfDamageDealt: selfDmg, hitMap, impactX } = lastShot.value;
+        if (damageDealt > 0 && selfDmg > 0) {
+          statusMessage.value = `DIRECT HIT (${damageDealt} DMG) + SELF-SPLASH (-${selfDmg} HP)!`;
+        } else if (damageDealt > 0) {
+          statusMessage.value = `DIRECT HIT! ${damageDealt} DMG DEALT`;
+        } else if (selfDmg > 0) {
+          statusMessage.value = `DANGER CLOSE! TOOK ${selfDmg} SELF-SPLASH DMG`;
+        } else if (hitMap) {
+          statusMessage.value = `TERRAIN IMPACT AT COL ${impactX}`;
+        } else {
+          statusMessage.value = "SHOT FLEW OFF RADAR!";
+        }
       }
     } catch (err: any) {
       statusMessage.value = decodeTxError(err, "FIRE FAILED");
@@ -356,6 +405,7 @@ export function useArtilleryGame() {
     stopPolling,
     createGame,
     joinGame,
+    cancelGame,
     fireShot,
     claimTimeout,
     exitToLobby,

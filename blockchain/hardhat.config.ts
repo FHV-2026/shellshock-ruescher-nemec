@@ -13,7 +13,7 @@ export default defineConfig({
           evmVersion: "paris",
           optimizer: {
             enabled: true,
-            runs: 200,
+            runs: 1000,
           },
         },
       },
@@ -21,10 +21,10 @@ export default defineConfig({
         version: "0.8.34",
         settings: {
           viaIR: true,
-          evmVersion: "paris",
+          evmVersion: "cancun",
           optimizer: {
             enabled: true,
-            runs: 200,
+            runs: 1000,
           },
         },
       },

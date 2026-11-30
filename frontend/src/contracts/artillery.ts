@@ -14,10 +14,20 @@ export const ARTILLERY_ABI = [
   "function claimTimeoutWin(uint256 gameId)",
   "function cancelGame(uint256 gameId)",
   "function getGame(uint256 gameId) view returns (tuple(address player1, address player2, address currentTurn, address winner, uint8 status, uint8 p1X, uint8 p2X, uint8 p1Hp, uint8 p2Hp, int8 wind, uint8 turnCount, uint256 lastMoveBlock, uint256 prizePool, uint16[32] terrain))",
+  "function previewShot(uint256 gameId, uint8 angle, uint8 power, uint8 weapon) view returns (bool hitMap, uint8 impactX, uint16 impactY)",
   "event GameCreated(uint256 indexed gameId, address indexed player1)",
   "event GameJoined(uint256 indexed gameId, address indexed player2, int8 initialWind)",
   "event ShotFired(uint256 indexed gameId, address indexed shooter, uint8 angle, uint8 power, uint8 weapon, bool hitMap, uint8 impactX, uint16 impactY, uint8 damageDealt, int8 nextWind)",
   "event GameEnded(uint256 indexed gameId, address indexed winner, uint256 payout, string reason)",
+  "error NotOwner()",
+  "error InvalidAddress()",
+  "error NoFeesToWithdraw()",
+  "error InvalidGameState()",
+  "error IncorrectPayment()",
+  "error NotYourTurn()",
+  "error InvalidShotParameters()",
+  "error TimeoutNotReached()",
+  "error TransferFailed()",
 ] as const;
 
 export const GameStatus = {
@@ -53,7 +63,7 @@ export const WEAPONS: WeaponSpec[] = [
     tag: "STD",
     maxDmg: 30,
     radius: 2,
-    depth: 35,
+    depth: 34,
     costWei: parseEther("0.0002"),
     costLabel: "0.0002 ETH",
     color: "#22d3ee",
@@ -64,7 +74,7 @@ export const WEAPONS: WeaponSpec[] = [
     tag: "HVY",
     maxDmg: 45,
     radius: 3,
-    depth: 55,
+    depth: 54,
     costWei: parseEther("0.0005"),
     costLabel: "0.0005 ETH",
     color: "#f43f5e",
@@ -110,6 +120,7 @@ export interface ShotResult {
   impactX: number;
   impactY: number;
   damageDealt: number;
+  selfDamageDealt: number;
   nextWind: number;
   preTerrain: number[];
   preWind: number;

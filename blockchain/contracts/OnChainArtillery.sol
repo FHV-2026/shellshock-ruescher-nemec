@@ -4,15 +4,38 @@ pragma solidity ^0.8.34;
 import {ArtilleryMath} from "./ArtilleryMath.sol";
 
 contract OnChainArtillery {
-  using ArtilleryMath for uint16[32];
-
   enum GameStatus {
     WaitingForPlayer,
     Active,
     Finished
   }
 
+  /// @dev Tightly packed 6-slot storage struct:
+  ///      Slot 0: player1 (20B) + status (1B) + p1X (1B) + p2X (1B) + p1Hp (1B) + p2Hp (1B) + wind (1B) + turnCount (2B) + lastMoveBlock (4B) = 32B
+  ///      Slot 1: player2 (20B)
+  ///      Slot 2: currentTurn (20B)
+  ///      Slot 3: winner (20B)
+  ///      Slot 4: prizePool (32B)
+  ///      Slot 5: terrain (32B - all 32 columns bit-packed into one uint256)
   struct Game {
+    address player1;
+    GameStatus status;
+    uint8 p1X;
+    uint8 p2X;
+    uint8 p1Hp;
+    uint8 p2Hp;
+    int8 wind;
+    uint16 turnCount;
+    uint32 lastMoveBlock;
+    address player2;
+    address currentTurn;
+    address winner;
+    uint256 prizePool;
+    uint256 terrain;
+  }
+
+  /// @dev Preserves exact external ABI tuple order for getGame(uint256)
+  struct GameView {
     address player1;
     address player2;
     address currentTurn;
@@ -90,7 +113,10 @@ contract OnChainArtillery {
   function createGame() external payable returns (uint256 gameId) {
     if (msg.value != JOIN_FEE) revert IncorrectPayment();
 
-    gameId = nextGameId++;
+    unchecked {
+      gameId = nextGameId++;
+    }
+
     Game storage g = games[gameId];
     g.player1 = msg.sender;
     g.status = GameStatus.WaitingForPlayer;
@@ -100,7 +126,7 @@ contract OnChainArtillery {
     g.p2Hp = 100;
     g.prizePool = msg.value;
 
-    uint256 seed = uint256(keccak256(abi.encode(block.prevrandao, msg.sender, gameId)));
+    uint256 seed = uint256(keccak256(abi.encodePacked(block.prevrandao, msg.sender, gameId)));
     g.terrain = ArtilleryMath.generateTerrain(seed);
 
     emit GameCreated(gameId, msg.sender);
@@ -115,54 +141,79 @@ contract OnChainArtillery {
       revert InvalidGameState();
     }
 
+    int8 initialWind = _rollWind(gameId, 0);
+
     g.player2 = msg.sender;
     g.status = GameStatus.Active;
     g.currentTurn = g.player1;
-    g.lastMoveBlock = block.number;
-    g.wind = _rollWind(gameId, 0);
+    g.lastMoveBlock = uint32(block.number);
+    g.wind = initialWind;
     g.prizePool += msg.value;
 
-    emit GameJoined(gameId, msg.sender, g.wind);
+    emit GameJoined(gameId, msg.sender, initialWind);
   }
 
   /// @notice Pay-per-shot turn: player pays weapon fee into the pot and fires
   function fire(uint256 gameId, uint8 angle, uint8 power, uint8 weapon) external payable {
-    Game storage g = games[gameId];
-    if (g.status != GameStatus.Active) revert InvalidGameState();
-    if (msg.sender != g.currentTurn) revert NotYourTurn();
-    if (angle > 180 || power == 0 || power > 100 || weapon > 2) {
+    if (angle > 180 || power == 0 || power > 100) {
       revert InvalidShotParameters();
     }
     if (msg.value != getWeaponCost(weapon)) revert IncorrectPayment();
 
+    Game storage g = games[gameId];
+    if (g.status != GameStatus.Active) revert InvalidGameState();
+    if (msg.sender != g.currentTurn) revert NotYourTurn();
+
     g.prizePool += msg.value;
 
     bool isP1Turn = msg.sender == g.player1;
-    uint8 shooterX = isP1Turn ? g.p1X : g.p2X;
-    uint8 targetX = isP1Turn ? g.p2X : g.p1X;
+    uint256 packedTerrain = g.terrain;
 
     (bool hitMap, uint8 impactX, uint16 impactY) = ArtilleryMath.simulateShot(
-      g.terrain,
-      shooterX,
+      packedTerrain,
+      isP1Turn ? g.p1X : g.p2X,
       angle,
       power,
       g.wind,
       weapon
     );
 
-    uint8 damage = 0;
+    uint8 targetDamage;
     if (hitMap) {
-      damage = g.terrain.applyImpact(impactX, targetX, weapon);
-      if (isP1Turn) {
-        g.p2Hp = g.p2Hp > damage ? g.p2Hp - damage : 0;
-      } else {
-        g.p1Hp = g.p1Hp > damage ? g.p1Hp - damage : 0;
-      }
+      uint8 selfDamage;
+      (packedTerrain, targetDamage, selfDamage) = ArtilleryMath.applyImpact(
+        packedTerrain,
+        impactX,
+        isP1Turn ? g.p2X : g.p1X,
+        isP1Turn ? g.p1X : g.p2X,
+        weapon
+      );
+
+      // Single SSTORE for the entire updated map
+      g.terrain = packedTerrain;
+
+    uint8 p1Hp = g.p1Hp;
+    uint8 p2Hp = g.p2Hp;
+    if (isP1Turn) {
+      g.p2Hp = p2Hp > targetDamage ? p2Hp - targetDamage : 0;
+      g.p1Hp = p1Hp > selfDamage ? p1Hp - selfDamage : 0;
+    } else {
+      g.p1Hp = p1Hp > targetDamage ? p1Hp - targetDamage : 0;
+      g.p2Hp = p2Hp > selfDamage ? p2Hp - selfDamage : 0;
+    }
     }
 
-    g.turnCount += 1;
-    g.lastMoveBlock = block.number;
-    g.wind = _rollWind(gameId, g.turnCount);
+    int8 nextWind;
+    {
+      uint16 nextTurnCount;
+      unchecked {
+        nextTurnCount = g.turnCount + 1;
+      }
+      nextWind = _rollWind(gameId, nextTurnCount);
+      g.turnCount = nextTurnCount;
+      g.lastMoveBlock = uint32(block.number);
+      g.wind = nextWind;
+    }
 
     emit ShotFired(
       gameId,
@@ -173,14 +224,17 @@ contract OnChainArtillery {
       hitMap,
       impactX,
       impactY,
-      damage,
-      g.wind
+      targetDamage,
+      nextWind
     );
 
     if (g.p1Hp == 0 || g.p2Hp == 0) {
       g.status = GameStatus.Finished;
-      g.winner = g.p2Hp == 0 ? g.player1 : g.player2;
-      _payoutWinner(gameId, g, "KO");
+      address winner = g.p2Hp == 0 && g.p1Hp > 0
+        ? g.player1
+        : (g.p1Hp == 0 && g.p2Hp > 0 ? g.player2 : (isP1Turn ? g.player2 : g.player1));
+        g.winner = winner;
+        _payoutWinner(gameId, g, winner, "KO");
     } else {
       g.currentTurn = isP1Turn ? g.player2 : g.player1;
     }
@@ -192,13 +246,13 @@ contract OnChainArtillery {
     if (g.status != GameStatus.Active) revert InvalidGameState();
     if (msg.sender != g.player1 && msg.sender != g.player2) revert InvalidGameState();
     if (msg.sender == g.currentTurn) revert NotYourTurn();
-    if (block.number <= g.lastMoveBlock + TURN_TIMEOUT_BLOCKS) {
+    if (block.number <= uint256(g.lastMoveBlock) + TURN_TIMEOUT_BLOCKS) {
       revert TimeoutNotReached();
     }
 
     g.status = GameStatus.Finished;
     g.winner = msg.sender;
-    _payoutWinner(gameId, g, "Timeout");
+    _payoutWinner(gameId, g, msg.sender, "Timeout");
   }
 
   /// @notice Allows Player 1 to cancel an unjoined lobby and get a full 100% refund
@@ -234,11 +288,45 @@ contract OnChainArtillery {
     owner = newOwner;
   }
 
-  function getGame(uint256 gameId) external view returns (Game memory) {
-    return games[gameId];
+  function getGame(uint256 gameId) external view returns (GameView memory) {
+    Game storage g = games[gameId];
+    return
+    GameView({
+      player1: g.player1,
+      player2: g.player2,
+      currentTurn: g.currentTurn,
+      winner: g.winner,
+      status: g.status,
+      p1X: g.p1X,
+      p2X: g.p2X,
+      p1Hp: g.p1Hp,
+      p2Hp: g.p2Hp,
+      wind: g.wind,
+      turnCount: g.turnCount > 255 ? 255 : uint8(g.turnCount),
+      lastMoveBlock: uint256(g.lastMoveBlock),
+      prizePool: g.prizePool,
+      terrain: ArtilleryMath.unpackTerrain(g.terrain)
+    });
   }
 
-  function _payoutWinner(uint256 gameId, Game storage g, string memory reason) private {
+  /// @notice Off-chain helper to preview a shot trajectory against the current game state
+  function previewShot(
+    uint256 gameId,
+    uint8 angle,
+    uint8 power,
+    uint8 weapon
+  ) external view returns (bool hitMap, uint8 impactX, uint16 impactY) {
+    Game storage g = games[gameId];
+    uint8 shooterX = g.currentTurn == g.player1 ? g.p1X : g.p2X;
+    return ArtilleryMath.simulateShot(g.terrain, shooterX, angle, power, g.wind, weapon);
+  }
+
+  function _payoutWinner(
+    uint256 gameId,
+    Game storage g,
+    address winner,
+    string memory reason
+  ) private {
     uint256 totalPot = g.prizePool;
     g.prizePool = 0;
 
@@ -246,13 +334,13 @@ contract OnChainArtillery {
     uint256 winnerPayout = totalPot - fee;
     collectedFees += fee;
 
-    (bool ok, ) = payable(g.winner).call{value: winnerPayout}("");
+    (bool ok, ) = payable(winner).call{value: winnerPayout}("");
     if (!ok) revert TransferFailed();
-    emit GameEnded(gameId, g.winner, winnerPayout, reason);
+    emit GameEnded(gameId, winner, winnerPayout, reason);
   }
 
-  function _rollWind(uint256 gameId, uint8 turn) private view returns (int8) {
-    uint256 rand = uint256(keccak256(abi.encode(block.prevrandao, gameId, turn)));
+  function _rollWind(uint256 gameId, uint16 turn) private view returns (int8) {
+    uint256 rand = uint256(keccak256(abi.encodePacked(block.prevrandao, gameId, turn)));
     return int8(int256(rand % 13) - 6);
   }
 }
