@@ -7,8 +7,8 @@ Turn-based two-player artillery game deployed on Ethereum (Sepolia Testnet), whe
 ## Deployment Info
 
 - **Network:** Ethereum Sepolia Testnet (`Chain ID: 11155111`)
-- **Contract Address:** `0x1132dc10bf7D687563c6f56345E677047b088Ab5`
-- **Contract ABI:** [abi.json](/blockchain/ignition/deployments/chain-11155111/artifacts/ArtilleryModule%23OnChainArtillery.json)
+- **Contract Address:** `0xAa98a3bBC72b42Ac88240955eCB4f497188D3F4d`
+- **Contract ABI:** [abi.json](blockchain/ignition/deployments/chain-11155111/artifacts/ArtilleryModule%23OnChainArtillery.json)
 
 ---
 

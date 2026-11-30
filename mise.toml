@@ -15,7 +15,7 @@ run = "npx hardhat ignition deploy ./ignition/modules/Artillery.ts --network gan
 
 [tasks.deploy-sepolia]
 dir = "blockchain"
-run = "npx hardhat ignition deploy ./ignition/modules/Artillery.ts --network sepolia"
+run = "npx hardhat ignition deploy ./ignition/modules/Artillery.ts --network sepolia --reset"
 
 [tasks.chain]
 run = "docker compose up -d"
