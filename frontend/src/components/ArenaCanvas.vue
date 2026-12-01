@@ -21,6 +21,7 @@ const props = defineProps<{
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 let animFrameId = 0;
+let lastAnimatedTurnId: number | null = null;
 
 let renderedTerrain: number[] = [...(props.game.terrain ?? [])];
 
@@ -84,7 +85,13 @@ watch(
 watch(
   () => props.lastShot,
   (shot) => {
-    if (!shot) return;
+    if (!shot) {
+      lastAnimatedTurnId = null;
+      return;
+    }
+
+    if (shot.turnId === lastAnimatedTurnId) return;
+    lastAnimatedTurnId = shot.turnId;
 
     const baseTerrain = Array.isArray(shot.preTerrain)
       ? shot.preTerrain

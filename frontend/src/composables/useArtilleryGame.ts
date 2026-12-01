@@ -126,7 +126,7 @@ export function useArtilleryGame() {
     }
   }
 
-  async function loadGame(gameId: number) {
+  async function loadGame(gameId: number, skipShotEvent = false) {
     const contract = getReadContract();
     const [raw, blockNum] = await Promise.all([
       contract.getGame(gameId),
@@ -139,6 +139,7 @@ export function useArtilleryGame() {
 
     // Detect if turnCount advanced while polling (e.g., opponent fired in another window)
     if (
+      !skipShotEvent &&
       prevGame &&
       prevGame.gameId === gameId &&
       nextGame.turnCount > prevGame.turnCount &&
@@ -311,7 +312,7 @@ export function useArtilleryGame() {
       });
 
       const receipt = await tx.wait();
-      await loadGame(gameId);
+      await loadGame(gameId, true);
       await wallet.refreshBalance();
 
       const updated = activeGame.value;
