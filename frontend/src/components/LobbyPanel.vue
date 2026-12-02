@@ -37,7 +37,6 @@ function statusLabel(status: GameStatus) {
         <p class="text-sm text-slate-400 mt-1">
           Entry stake:
           <span class="text-emerald-400 font-bold"> {{ formatEther(joinFee) }} ETH </span>
-          (includes auto-funded gasless session key for zero-popup turns).
         </p>
       </div>
 
