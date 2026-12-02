@@ -11,6 +11,17 @@ Turn-based two-player artillery game deployed on Ethereum (Sepolia Testnet), whe
 - **Contract ABI:** [abi.json](blockchain/ignition/deployments/chain-11155111/artifacts/ArtilleryModule%23OnChainArtillery.json)
 - **Video**: [Youtube](https://youtu.be/2dAzpRMusSA)
 
+## Files
+
+- `blockchain/contracts/ArtilleryMath.sol`
+  Contains the complicated physics math for the projectile arc.
+- `blockchain/contracts/OnChainArtillery.sol`
+  Smart Contract, exposes the methods and handles all of the logic.
+- `blockchain/ignition/modules/Artillery.ts`
+  Hardhat ignition module
+- `frontend/`
+  VueJS application
+
 ---
 
 ## What It Does & How to Interact With It
@@ -45,13 +56,14 @@ Turn-based two-player artillery game deployed on Ethereum (Sepolia Testnet), whe
 - **On-Chain Authoritative State & Event-Driven Replay:**
   - The frontend mirrors `ArtilleryMath` locally for instant trajectory aiming previews, but never determines authoritative hits—it submits player inputs on-chain and reconstructs shot animations and self-splash damage from `ShotFired` events and `getGame(gameId)`.
 - **Explicit Gas Limit Padding & Custom Errors:**
-  - Custom Solidity errors (`InvalidGameState`, `IncorrectPayment`, `NotYourTurn`, `InvalidShotParameters`, `TimeoutNotReached`, `TransferFailed`) keep bytecode lean and decode cleanly in the UI, while `createGame` applies a `130%` buffer over `eth_estimateGas` and `fire` uses a `200,000` gas ceiling to safely cover KO payout transfers.
+  - Custom Solidity errors (`InvalidGameState`, `IncorrectPayment`, `NotYourTurn`, `InvalidShotParameters`, `TimeoutNotReached`, `TransferFailed`) keep bytecode lean and decode cleanly in the UI, while `createGame` and `fireShot` applies a `130%` buffer over `eth_estimateGas`.
 
 ---
 
 ## Use of AI Tools
 
 - **Smart Contract Physics & Implementation:** Starting from a manually defined empty contract interface (`OnChainArtillery` function signatures, events, and game state structure), AI tools were used to implement the contract logic—specifically designing the gas-efficient fixed-point integer physics, lookup-based trigonometry, and compact terrain deformation in `ArtilleryMath.sol` so projectile simulation remains viable on-chain.
+- **Optmiziation** Due to the required floating point arithmetic for such a game, AI has been used to optimize the math using bit operation magic, which reduced gas costs by around 30%.
 - **Frontend Application:** The entire Vue 3 + TypeScript + HTML5 Canvas frontend was generated with AI assistance based on the game concept, retro artillery aesthetic, and predefined project dependencies (`ethers` v6, Vite, Vue 3).
 
 ---
